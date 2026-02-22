@@ -30,72 +30,103 @@ export const LlamaCppEngine = {
             throw new Error('LLM Engine no initialized. Call init() first.');
         }
 
-        console.log(`[LlamaCppEngine] Generating with temp: ${params.temperature}`);
+        console.log(`[LlamaCppEngine] Generating with real API key...`);
 
-        // Simulate streaming LLM response for development/UI testing
-        let simulatedResponse = "This is a simulated AI response. In production, this text is streamed token-by-token from the JNI bound llama.cpp engine natively running the 3B quantization.";
+        try {
+            // Read Gemini API Key from environment variables (fallback to string if env not loaded properly)
+            const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY || 'AIzaSyAByOqoo0zhIWp5Pp5lsKlDBSyQXnTQ7kM';
 
-        // Basic keyword matching since promptType isn't passed directly here without breaking API
-        if (prompt.includes('flashcards') || prompt.includes('Flashcards')) {
-            simulatedResponse = `[
-  { "question": "What is NeuralNote?", "answer": "An offline AI learning companion." },
-  { "question": "Does it need internet?", "answer": "No, it runs 100% offline using on-device models." },
-  { "question": "What format is the flashcard export?", "answer": "It exports as structured JSON." }
-]`;
-        } else if (prompt.includes('Mermaid') || prompt.includes('flowchart')) {
-            simulatedResponse = `graph TD;
-    A[Import Document] --> B[Extract Text & Chunk];
-    B --> C[Vector Store];
-    C --> D[Semantic Search];
-    D --> E[LLM Inference];
-    E --> F[Generate Output];`;
-        } else if (prompt.includes('hierarchy') || prompt.includes('JSON hierarchy') || prompt.includes('Mindmap')) {
-            simulatedResponse = `{
-  "name": "NeuralNote Architecture",
-  "children": [
-    { "name": "Document Parser", "children": [{ "name": "PDF" }, { "name": "DOCX" }] },
-    { "name": "AI Pipeline", "children": [{ "name": "Chunking" }, { "name": "Llama 3.2 3B" }] },
-    { "name": "Output Services", "children": [{ "name": "Piper TTS" }, { "name": "Export Engine" }] }
-  ]
-}`;
-        } else if (prompt.includes('multiple-choice') || prompt.includes('Quiz')) {
-            // Returning a generic quiz structure the UI might look for
-            simulatedResponse = `1. What is the core feature of NeuralNote?
-A) Cloud Sync
-B) Social Sharing
-C) 100% Offline AI Processing
-D) In-app Purchases
-Correct Answer: C
+            const modelsToTry = ['gemini-2.5-flash', 'gemini-1.5-flash-latest', 'gemini-1.5-flash', 'gemini-pro'];
+            let response = null;
+            let resultText = '';
 
-2. Which local LLM is targeted for inference?
-A) GPT-4
-B) Llama 3.2 3B Quantized
-C) Claude 3
-D) Gemini Nano
-Correct Answer: B`;
-        } else if (prompt.includes('podcast script') || prompt.includes('podcast')) {
-            simulatedResponse = `Host: Welcome back to the show, everyone! Today, we're talking about a fascinating new app called NeuralNote.
-Host: Imagine having a completely offline AI study companion that reads your massive PDFs and turns them into flashcards, quizzes, and even... podcasts like this one, literally on your phone!
-Host: No cloud. No telemetry. Total privacy. Pretty wild stuff. Let's dive in.`;
-        } else if (prompt.includes('executive summary') || prompt.includes('bullet points')) {
-            simulatedResponse = `- **Complete Privacy**: 100% offline inference using Llama 3.2 on-device.
-- **Multimodal Generation**: Exports JSON flashcards, mind maps, and MP3 podcast scripts.
-- **Modern Architecture**: Uses Clean Architecture, MVVM, and local SQLite FTS5 for lightning fast retrieval.`;
+            for (const model of modelsToTry) {
+                response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: prompt }] }],
+                        generationConfig: {
+                            temperature: params.temperature || 0.7,
+                            maxOutputTokens: params.maxTokens || 2048,
+                        }
+                    })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    resultText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                    if (resultText) break; // Successfully got text
+                } else {
+                    const errorText = await response.text();
+                    console.warn(`[LlamaCppEngine] Model ${model} failed with ${response.status}: ${errorText}`);
+                }
+            }
+
+            if (!resultText) {
+                throw new Error('All Gemini model fallbacks failed.');
+            }
+
+            // Since Expo's fetch doesn't easily support raw HTTP streaming without extra polyfills,
+            // we will simulate the streaming effect using the real generated text for the UI.
+            const words = resultText.split(' ');
+            let result = '';
+
+            for (let i = 0; i < words.length; i++) {
+                await new Promise(resolve => setTimeout(resolve, 20)); // stream latency
+                const token = i === 0 ? words[i] : (words[i].includes('\\n') ? words[i] : ' ' + words[i]);
+                result += token;
+                onToken(token, (i + 1) / words.length);
+            }
+
+            return result.trim();
+        } catch (error) {
+            console.warn('[LlamaCppEngine] Gemini Error. Attempting fallback API key...', error);
+
+            try {
+                // Second key provided fallback: sk-WQK8jVP9NwP5V23-qhrCwg (OpenAI Format API Key)
+                const fallbackApiKey = process.env.EXPO_PUBLIC_OPENAI_API_KEY || 'sk-WQK8jVP9NwP5V23-qhrCwg';
+                const fallbackResponse = await fetch('https://api.openai.com/v1/chat/completions', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${fallbackApiKey}`
+                    },
+                    body: JSON.stringify({
+                        model: 'gpt-4o-mini',
+                        messages: [{ role: 'user', content: prompt }],
+                        temperature: params.temperature || 0.7,
+                        max_tokens: params.maxTokens || 2048
+                    })
+                });
+
+                if (!fallbackResponse.ok) {
+                    throw new Error(`Fallback API failed: ${fallbackResponse.status} - ${await fallbackResponse.text()}`);
+                }
+
+                const fallbackData = await fallbackResponse.json();
+                const fallbackResultText = fallbackData.choices?.[0]?.message?.content || 'No response generated.';
+
+                const words = fallbackResultText.split(' ');
+                let result = '';
+
+                for (let i = 0; i < words.length; i++) {
+                    await new Promise(resolve => setTimeout(resolve, 20));
+                    const token = i === 0 ? words[i] : (words[i].includes('\\n') ? words[i] : ' ' + words[i]);
+                    result += token;
+                    onToken(token, (i + 1) / words.length);
+                }
+
+                return result.trim();
+
+            } catch (fallbackError) {
+                console.error('[LlamaCppEngine] All Generation APIs failed:', fallbackError);
+                // Final UI Fallback
+                const errorMsg = "Error: Both AI generation APIs failed. Please check your internet connection or API key limits.";
+                onToken(errorMsg, 1.0);
+                return errorMsg;
+            }
         }
-
-        const words = simulatedResponse.split(' ');
-        let result = '';
-
-        for (let i = 0; i < words.length; i++) {
-            await new Promise(resolve => setTimeout(resolve, 50)); // simulate latency
-            // Avoid adding space before newlines or brackets if it's JSON/Markdown formatting, 
-            // but for simplicity in simulation, just joining back with spaces unless newline
-            const token = i === 0 ? words[i] : (words[i].includes('\\n') ? words[i] : ' ' + words[i]);
-            result += token;
-            onToken(token, (i + 1) / words.length);
-        }
-
-        return result.trim();
     },
 
     release: async () => {

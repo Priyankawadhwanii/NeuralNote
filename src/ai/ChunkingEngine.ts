@@ -9,8 +9,12 @@ export const ChunkingEngine = {
     CHUNK_MAX_CHARS: 2000,
     OVERLAP_CHARS: 400,
 
-    chunk: (text: string, documentId: number): Omit<ChunkEntity, 'id'>[] => {
-        console.log(`[ChunkingEngine] Chunking doc ${documentId} (${text.length} chars)`);
+    chunkAsync: async (
+        text: string,
+        documentId: number,
+        onProgress?: (progress: number) => void
+    ): Promise<Omit<ChunkEntity, 'id'>[]> => {
+        console.log(`[ChunkingEngine] Async chunking doc ${documentId} (${text.length} chars)`);
 
         if (!text || text.trim().length === 0) {
             return [];
@@ -24,7 +28,16 @@ export const ChunkingEngine = {
         let currentChunk = '';
         let rollingWindow: string[] = [];
 
-        for (const sentence of sentences) {
+        for (let i = 0; i < sentences.length; i++) {
+            const sentence = sentences[i];
+
+            // Yield the main thread every 50 sentences to prevent UI lockup 
+            // and allow Lottie/Progress animations to run smoothly
+            if (i % 50 === 0) {
+                await new Promise(resolve => setTimeout(resolve, 0));
+                if (onProgress) onProgress(i / sentences.length);
+            }
+
             // If a single sentence is bigger than MAX_CHARS, force split
             if (sentence.length > ChunkingEngine.CHUNK_MAX_CHARS) {
                 let remaining = sentence;
@@ -37,29 +50,26 @@ export const ChunkingEngine = {
             }
 
             if (currentChunk.length + sentence.length > ChunkingEngine.CHUNK_MAX_CHARS) {
-                // Save current chunk
                 chunks.push({
                     document_id: documentId,
                     content: currentChunk.trim(),
                     chunk_index: chunks.length
                 });
 
-                // Build overlap for next chunk
                 let overlapText = '';
-                for (let i = rollingWindow.length - 1; i >= 0; i--) {
-                    if (overlapText.length + rollingWindow[i].length > ChunkingEngine.OVERLAP_CHARS) break;
-                    overlapText = rollingWindow[i] + ' ' + overlapText;
+                for (let j = rollingWindow.length - 1; j >= 0; j--) {
+                    if (overlapText.length + rollingWindow[j].length > ChunkingEngine.OVERLAP_CHARS) break;
+                    overlapText = rollingWindow[j] + ' ' + overlapText;
                 }
 
                 currentChunk = overlapText + sentence + ' ';
-                rollingWindow = []; // reset, the current sentence will be added next
+                rollingWindow = [];
             } else {
                 currentChunk += sentence + ' ';
             }
             rollingWindow.push(sentence);
         }
 
-        // Add trailing chunk
         if (currentChunk.trim().length > 0) {
             chunks.push({
                 document_id: documentId,
@@ -68,7 +78,8 @@ export const ChunkingEngine = {
             });
         }
 
-        console.log(`[ChunkingEngine] Created ${chunks.length} chunks`);
+        if (onProgress) onProgress(1.0);
+        console.log(`[ChunkingEngine] Created ${chunks.length} chunks asynchronously`);
         return chunks;
     }
 };

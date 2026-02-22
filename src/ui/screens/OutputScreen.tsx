@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Share } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Theme } from '../theme';
 import { DatabaseService, GenerationResultEntity } from '../../data/DatabaseService';
 import { PdfExportService } from '../../export/PdfExportService';

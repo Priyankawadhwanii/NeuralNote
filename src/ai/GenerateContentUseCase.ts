@@ -24,7 +24,13 @@ export const GenerateContentUseCase = {
             onStateUpdate({ state: 'SEARCHING' });
             // In a real RAG we use the question, but for summaries we just pull the top chunks
             // We'll use the prompt type label as a generic semantic query
-            const chunks = DatabaseService.searchChunksFts(documentId, promptType, 8);
+            let chunks = DatabaseService.searchChunksFts(documentId, promptType, 8);
+
+            // Fallback: Since promptType ('FLASHCARDS', 'QUIZ', etc) is a poor contextual search query,
+            // if FTS returns 0 hits, fallback to grabbing the first sequential content chunks of the document.
+            if (!chunks || chunks.length === 0) {
+                chunks = DatabaseService.searchChunksFts(documentId, '', 8);
+            }
 
             if (!chunks || chunks.length === 0) {
                 throw new Error('No document context found. Has it been indexed?');

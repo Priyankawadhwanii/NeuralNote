@@ -1,4 +1,5 @@
-import * as FileSystem from 'expo-file-system';
+import { File } from 'expo-file-system';
+import * as FileSystemLegacy from 'expo-file-system/legacy';
 
 // NOTE: We don't polyfill Buffer globally here, let the fallback to native mechanisms handle base64 encoding/decoding.
 
@@ -15,26 +16,33 @@ export const DocumentParser = {
 
         // Copy to app local directory to avoid temporary cache URI issues
         const safeName = filename.replace(/[^a-zA-Z0-9_\-.]/g, '_');
-        const destPath = `${FileSystem.documentDirectory ?? ''}${Date.now()}_${safeName}`;
-        await FileSystem.copyAsync({ from: uri, to: destPath });
+        const destPath = `${FileSystemLegacy.documentDirectory ?? ''}${Date.now()}_${safeName}`;
+        const source = new File(uri);
+        const dest = new File(destPath);
+        await source.copy(dest);
 
-        if (mimeType.includes('pdf')) {
+        const ext = filename.toLowerCase().split('.').pop() || '';
+        const isPdf = mimeType.includes('pdf') || ext === 'pdf';
+        const isDocx = mimeType.includes('wordprocessingml.document') || ext === 'docx';
+        const isTxt = mimeType.includes('text/') || ext === 'txt' || ext === 'md';
+
+        if (isPdf) {
             return await parsePdf(destPath, filename);
         }
-        if (mimeType.includes('wordprocessingml.document')) {
+        if (isDocx) {
             return await parseDocx(destPath, filename);
         }
-        if (mimeType.includes('text/') || filename.endsWith('.txt') || filename.endsWith('.md')) {
+        if (isTxt) {
             return await parseTxt(destPath, filename);
         }
 
-        throw new Error(`Unsupported MIME type: ${mimeType}`);
+        throw new Error(`Unsupported file type: ${filename} (MIME: ${mimeType})`);
     }
 };
 
 const parsePdf = async (uri: string, filename: string): Promise<ParsedDocument> => {
     // pdfjs-dist requires standard typed arrays. React Native's fetch/blob APIs provide this.
-    const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+    const base64 = await FileSystemLegacy.readAsStringAsync(uri, { encoding: 'base64' });
     const binaryString = atob(base64);
     const bytes = new Uint8Array(binaryString.length);
     for (let i = 0; i < binaryString.length; i++) {
@@ -54,7 +62,7 @@ const parsePdf = async (uri: string, filename: string): Promise<ParsedDocument> 
 };
 
 const parseTxt = async (uri: string, filename: string): Promise<ParsedDocument> => {
-    const text = await FileSystem.readAsStringAsync(uri, { encoding: 'utf8' });
+    const text = await FileSystemLegacy.readAsStringAsync(uri, { encoding: 'utf8' });
     return {
         title: filename.replace(/\.[^/.]+$/, ''),
         rawText: text,
@@ -65,7 +73,7 @@ const parseTxt = async (uri: string, filename: string): Promise<ParsedDocument> 
 
 const parseDocx = async (uri: string, filename: string): Promise<ParsedDocument> => {
     // mammoth needs an ArrayBuffer
-    const base64 = await FileSystem.readAsStringAsync(uri, { encoding: 'base64' });
+    const base64 = await FileSystemLegacy.readAsStringAsync(uri, { encoding: 'base64' });
     const binaryString = atob(base64);
     const bytes = new Uint8Array(binaryString.length);
     for (let i = 0; i < binaryString.length; i++) {
